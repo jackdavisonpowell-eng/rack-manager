@@ -1,0 +1,24 @@
+[Unit]
+Description=rack-manager: the voice at the rack, full screen on pascal's GTX 1660 (X + kitty). Read-only: tells you how everything is doing
+After=rack-x.service network-online.target kyutai-stt.service kokoro-tts.service
+Requires=rack-x.service
+BindsTo=rack-x.service
+Wants=network-online.target
+# One app owns the rack screen. Back to AUTOGOD: systemctl disable --now rack-manager; systemctl enable --now autogod-rack
+Conflicts=autogod-rack.service
+
+[Service]
+User=rack
+SupplementaryGroups=video render input audio
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+Environment=DISPLAY=:0
+WorkingDirectory=/home/rack/rack-manager
+ExecStart=/home/rack/rack-manager/start.sh
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
