@@ -18,6 +18,7 @@ after, not 3,562). This app has no tools at all, so it can't change anything.
 """
 from __future__ import annotations
 
+import base64
 import glob
 import json
 import os
@@ -296,6 +297,9 @@ LABELS = {
     "talking": "▶ TALKING   esc stops it, space interrupts",
 }
 BOLD, DIM, ITALIC, RESET = "\x1b[1m", "\x1b[2m", "\x1b[3m", "\x1b[0m"
+BACKDROP = os.path.join(HERE, "backdrop.png")   # AUTOGOD's rack screen, still: logo + smoke, its chat bits painted out
+LOGO_TOP = 0.13                                 # the logo's share of the screen height (132 of 1080 px)
+SMOKE_SIDE = 0.12                               # each side's smoke band, as a share of the width
 
 
 class App:
@@ -318,7 +322,8 @@ class App:
             tty.setcbreak(sys.stdin.fileno())            # no echo: a held space must not type into the screen
         except termios.error:
             pass
-        sys.stdout.write("\x1b[?25l")
+        sys.stdout.write("\x1b[?25l\x1b[2J")
+        self.backdrop()
         for job in (self._keys, self._eye, self._ticks, self._drain_stdin):
             threading.Thread(target=job, daemon=True).start()
         self.render()
@@ -502,22 +507,34 @@ class App:
         except Exception:
             pass
 
+    def backdrop(self) -> None:
+        """The AUTOGOD logo and smoke as one still picture behind the words (kitty's graphics protocol, under the
+        text). Jack, 2026-12-10: keep the logo and smoke, "but don't bring the animations"."""
+        if not os.path.exists(BACKDROP):
+            return
+        w, h = shutil.get_terminal_size((100, 30))
+        path = base64.b64encode(BACKDROP.encode()).decode()
+        sys.stdout.write(f"\x1b_Ga=d,q=2\x1b\\\x1b[H\x1b_Ga=T,t=f,f=100,c={w},r={h},C=1,z=-1,q=2;{path}\x1b\\")
+
     def render(self) -> None:
         w, h = shutil.get_terminal_size((100, 30))
-        tw = max(20, w - 4)
-        out = ["\x1b[H"]                                # redraw in place: no flicker
-        head, right = " RACK", clock() + " "
-        out.append(BOLD + head + RESET + " " * max(1, w - len(head) - len(right)) + right + "\x1b[K\n")
-        out.append(" " + BOLD + LABELS[self.mode] + RESET + "\x1b[K\n\x1b[K\n")
+        top = int(h * LOGO_TOP) + 1                     # the logo fills the first rows of the picture
+        left = " " * int(w * SMOKE_SIDE)                # and the smoke the edges: the words sit between
+        tw = max(20, w - 2 * len(left))
+        right = clock() + "  "
+        label = left + LABELS[self.mode]
+        out = [f"\x1b[{top};1H"]                        # redraw in place: no flicker, the picture stays put
+        out.append(BOLD + label + RESET + " " * max(1, w - len(label) - len(right)) + right + "\x1b[K\n\x1b[K\n")
         body = []
         if self.heard:
-            body += [DIM + ITALIC + "  " + ln + RESET for ln in textwrap.wrap(self.heard, tw)] + [""]
+            body += [DIM + ITALIC + left + ln + RESET for ln in textwrap.wrap(self.heard, tw)] + [""]
         if self.answer:
-            body += [BOLD + "  " + ln + RESET for ln in textwrap.wrap(self.answer, tw)]
-        room = max(1, h - 6)
-        out.append("".join(ln + "\x1b[K\n" for ln in body[-room:]) + "\x1b[J")
+            body += [BOLD + left + ln + RESET for ln in textwrap.wrap(self.answer, tw)]
+        room = max(1, h - top - 3)
+        body = body[-room:]
+        out.append("".join(ln + "\x1b[K\n" for ln in body + [""] * (room - len(body))))
         foot = (self.note + "   " if self.note else "") + self.health
-        out.append(f"\x1b[{h};1H" + DIM + " " + foot[:w - 2] + RESET)
+        out.append(f"\x1b[{h};1H" + DIM + left + foot[:w - 2 * len(left)] + RESET)
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
