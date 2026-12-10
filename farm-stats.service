@@ -1,0 +1,19 @@
+[Unit]
+Description=Farm stats for the rack voice (read only, port 11532)
+After=network.target
+
+[Service]
+# Runs as vault, the owner of farm.db. Why not nobody: the database is in WAL mode, and even a read only
+# open has to touch the small farm.db-shm file, which only vault can write (nobody got "attempt to write
+# a readonly database"). The script itself opens the file mode=ro with query_only, so it can't change data.
+User=vault
+Group=vault
+ExecStart=/usr/bin/python3 /opt/farm-stats/farm_stats.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+InaccessiblePaths=/srv/farm/secrets
+
+[Install]
+WantedBy=multi-user.target

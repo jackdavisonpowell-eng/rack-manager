@@ -31,6 +31,8 @@ UNITS = [
     ("rackeye", "walk-in greeter"),
 ]
 ROOM = "/run/rackeye/state.json"
+FARM_URL = "http://ct110:11532/farm"   # farm_stats.py on CT 110, read only, straight over the lab VLAN
+                                             # (Pantheon's tailnet address only forwards a fixed list of ports)
 
 
 def _clock(t: float | None = None) -> str:
@@ -89,8 +91,51 @@ def _room() -> str:
     return f"rack room: {d.get('room', 'unknown')}{since}, camera {d.get('camera', 'unknown')}"
 
 
+def farm_lines(d: dict) -> list[str]:
+    """Turns the farm stats JSON (from farm_stats.py on CT 110) into plain lines. No network in here, so it can be tested."""
+    if d.get("error"):
+        return [f"farm stats: the farm answered with an error ({d['error'][:80]})"]
+    out = []
+    for a in d.get("accounts", []):
+        who = f"farm {a['platform']} {a['account']}"
+        if a.get("last_post_ago_hours") is None:        # never posted: a new channel, not a stuck one
+            out.append(f"{who}: new channel, hasn't posted anything yet, {a['queued']} queued")
+            continue
+        if a["posted_7d"] == 0 and a["posted_today"] == 0:
+            out.append(f"{who}: nothing posted in the last 7 days, {a['queued']} queued")
+            continue
+        s = f"{who}: posted {a['posted_today']} today, {a['posted_7d']} this week, {a['queued']} queued, last post {a['last_post']}"
+        if a.get("failed_24h"):
+            s += f", {a['failed_24h']} FAILED in the last 24 hours"
+        out.append(s)
+
+    def clip(c):
+        return f"\"{c['title']}\" ({c['channel']}, {c['views']:,} views, posted {c['posted']})"
+    n = d.get("youtube_clips_with_views_7d", 0)
+    if d.get("best_clips_7d"):
+        out.append(f"farm YouTube views, {n} clips counted this week. best: " + "; ".join(clip(c) for c in d["best_clips_7d"]))
+    if d.get("worst_clips_7d"):
+        out.append("farm YouTube weakest clips over a day old: " + "; ".join(clip(c) for c in d["worst_clips_7d"]))
+    hrs = d.get("best_hours_youtube", [])
+    if hrs:
+        out.append("farm best posting hours on YouTube (average views): " + ", ".join(f"{h['hour']} {h['avg_views']:,} ({h['clips']} clips)" for h in hrs))
+    if d.get("worst_hours_youtube"):
+        out.append("farm worst posting hours: " + ", ".join(f"{h['hour']} {h['avg_views']:,}" for h in d["worst_hours_youtube"]))
+    if d.get("posts_stuck_failed_all_time"):
+        out.append(f"farm has {d['posts_stuck_failed_all_time']} posts stuck in failed")
+    out.extend("farm note: " + x for x in d.get("notes", []))
+    return out
+
+
+def _farm() -> str:
+    try:
+        return "\n  ".join(farm_lines(_get(FARM_URL, timeout=3.0)))
+    except Exception as e:
+        return f"farm stats: DOWN (no answer: {type(e).__name__})"
+
+
 def snapshot() -> str:
-    jobs = [(_health, n, u) for n, u in ENGINES + SERVICES] + [(_pascal,), (_gpus,), (_units,), (_room,)]
+    jobs = [(_health, n, u) for n, u in ENGINES + SERVICES] + [(_pascal,), (_gpus,), (_units,), (_room,), (_farm,)]
     with concurrent.futures.ThreadPoolExecutor(len(jobs)) as ex:
         futs = [ex.submit(f, *a) for f, *a in jobs]
         lines = []
