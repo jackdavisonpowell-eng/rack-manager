@@ -38,6 +38,8 @@ import status
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BRAIN = os.environ.get("RM_BRAIN", "http://127.0.0.1:11464/v1/chat/completions")
+# pascal's brain is down while farm-whisper borrows its card (~5 min, ~15x a day): then volta answers (Jack, 2026-12-10)
+BACKUP = os.environ.get("RM_BACKUP", "http://volta:11460/v1/chat/completions")
 STT = os.environ.get("RM_STT", "127.0.0.1:11470")
 TTS = os.environ.get("RM_TTS", "http://127.0.0.1:11472/v1/audio/speech")
 VOICE = os.environ.get("RM_VOICE", "af_heart")
@@ -244,10 +246,27 @@ class Mouth:
 # ---------------------------------------------------------------- thinking
 
 def think(messages: list, on_piece, still_wanted=lambda: True) -> None:
-    """Stream an answer from the brain; each piece of text goes to on_piece. Raises when the brain doesn't answer."""
+    """Stream an answer from the brain, or from volta when pascal's doesn't answer before its first word; each piece
+    of text goes to on_piece. Raises when neither answers."""
+    said = []
+
+    def piece(p):
+        said.append(p)
+        on_piece(p)
+
+    try:
+        _think(BRAIN, messages, piece, still_wanted)
+    except Exception as e:  # noqa: BLE001
+        if said or not BACKUP:
+            raise
+        print(f"brain: pascal did not answer ({e!r}), asking volta", file=sys.stderr, flush=True)
+        _think(BACKUP, messages, on_piece, still_wanted)
+
+
+def _think(url: str, messages: list, on_piece, still_wanted) -> None:
     body = {"messages": messages, "stream": True, "max_tokens": 400, "temperature": 0.3,
             "chat_template_kwargs": {"enable_thinking": False}}
-    req = urllib.request.Request(BRAIN, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         for raw in r:
             if not still_wanted():
